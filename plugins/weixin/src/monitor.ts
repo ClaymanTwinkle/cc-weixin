@@ -15,10 +15,22 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 /** In-memory context token cache: userId → contextToken */
+const MAX_CONTEXT_TOKENS = 500;
 const contextTokens = new Map<string, string>();
 
 export function getContextToken(userId: string): string | undefined {
   return contextTokens.get(userId);
+}
+
+/** Evict the oldest half of contextTokens when the map exceeds MAX_CONTEXT_TOKENS. */
+function pruneContextTokens(): void {
+  if (contextTokens.size <= MAX_CONTEXT_TOKENS) return;
+  let evicted = 0;
+  for (const key of contextTokens.keys()) {
+    contextTokens.delete(key);
+    evicted++;
+    if (evicted >= MAX_CONTEXT_TOKENS / 2) break;
+  }
 }
 
 // --- Cursor persistence ---
@@ -188,6 +200,7 @@ async function processMessage(
   // Cache context token
   if (msg.context_token) {
     contextTokens.set(fromUserId, msg.context_token);
+    pruneContextTokens();
   }
 
   // Access control

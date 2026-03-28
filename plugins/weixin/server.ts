@@ -19,6 +19,35 @@ import { sendText, sendMediaFile } from "./src/send.js";
 import { getConfig, sendTyping } from "./src/api.js";
 import { TypingStatus } from "./src/types.js";
 
+/** Sensitive directory prefixes that file paths must not fall under. */
+const SENSITIVE_DIR_PREFIXES = ["/etc/", "/root/"];
+
+/**
+ * Validates a file path from user input before any filesystem access.
+ * Returns null if valid, or an error message string if invalid.
+ */
+function validateFilePath(filePath: string): string | null {
+  if (!filePath.startsWith("/")) {
+    return `File path must be absolute: ${filePath}`;
+  }
+  if (filePath.split("/").includes("..")) {
+    return `File path must not contain path traversal components: ${filePath}`;
+  }
+  const expandedHome = filePath.startsWith("~/")
+    ? filePath.replace("~/", `${process.env["HOME"] ?? ""}/`)
+    : filePath;
+  for (const prefix of SENSITIVE_DIR_PREFIXES) {
+    if (expandedHome.startsWith(prefix)) {
+      return `File path is under a restricted directory: ${filePath}`;
+    }
+  }
+  const home = process.env["HOME"];
+  if (home && expandedHome.startsWith(`${home}/.ssh/`)) {
+    return `File path is under a restricted directory: ${filePath}`;
+  }
+  return null;
+}
+
 const server = new Server(
   { name: "weixin", version: "0.1.2" },
   {
@@ -98,7 +127,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       try {
         // Send files if provided
         if (files && files.length > 0) {
-          for (const filePath of files) {
+          for (let i = 0; i < files.length; i++) {
+            const filePath = files[i];
+            const pathError = validateFilePath(filePath);
+            if (pathError) {
+              return {
+                content: [{ type: "text", text: pathError }],
+                isError: true,
+              };
+            }
             if (!existsSync(filePath)) {
               return {
                 content: [{ type: "text", text: `File not found: ${filePath}` }],
@@ -108,17 +145,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
             await sendMediaFile({
               filePath,
               to: chatId,
-              text: files.indexOf(filePath) === 0 ? text : "",
+              text: i === 0 ? text : "",
               baseUrl,
               token: account.token,
               contextToken,
               cdnBaseUrl,
             });
           }
-          // If we already sent text with the first file, we're done
-          if (files.length > 0) {
-            return { content: [{ type: "text", text: "Message sent with attachments." }] };
-          }
+          return { content: [{ type: "text", text: "Message sent with attachments." }] };
         }
 
         // Send text only
@@ -126,7 +160,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return { content: [{ type: "text", text: "Message sent." }] };
       } catch (err) {
         return {
-          content: [{ type: "text", text: `Failed to send: ${err}` }],
+          content: [{ type: "text", text: `Failed to send: ${err instanceof Error ? err.message : String(err)}` }],
           isError: true,
         };
       }
@@ -155,7 +189,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         return { content: [{ type: "text", text: "Typing indicator sent." }] };
       } catch (err) {
         return {
-          content: [{ type: "text", text: `Failed to send typing: ${err}` }],
+          content: [{ type: "text", text: `Failed to send typing: ${err instanceof Error ? err.message : String(err)}` }],
           isError: true,
         };
       }
