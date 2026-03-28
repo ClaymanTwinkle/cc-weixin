@@ -3,8 +3,9 @@
  * Pending pairings are persisted to disk so they can be confirmed from a different process.
  */
 
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { randomInt } from "node:crypto";
 import { getStateDir } from "./accounts.js";
 
 export interface AccessConfig {
@@ -37,6 +38,7 @@ function loadPending(): Record<string, PendingEntry> {
 
 function savePending(data: Record<string, PendingEntry>): void {
   writeFileSync(pendingPath(), JSON.stringify(data, null, 2), "utf-8");
+  chmodSync(pendingPath(), 0o600);
 }
 
 export function loadAccessConfig(): AccessConfig {
@@ -53,6 +55,7 @@ export function loadAccessConfig(): AccessConfig {
 
 export function saveAccessConfig(config: AccessConfig): void {
   writeFileSync(configPath(), JSON.stringify(config, null, 2), "utf-8");
+  chmodSync(configPath(), 0o600);
 }
 
 export function isAllowed(userId: string): boolean {
@@ -79,7 +82,7 @@ export function addPendingPairing(userId: string): string {
     }
   }
 
-  const code = String(Math.floor(100000 + Math.random() * 900000));
+  const code = String(randomInt(100000, 1000000));
   pending[code] = { userId, expiresAt: now + 10 * 60 * 1000 }; // 10 min
   savePending(pending);
   return code;
