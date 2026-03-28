@@ -3,9 +3,8 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, createHash } from "node:crypto";
-import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
-import { join, basename, extname } from "node:path";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
+import { basename, extname } from "node:path";
 import { getUploadUrl } from "./api.js";
 import { UploadMediaType } from "./types.js";
 
@@ -65,7 +64,14 @@ export async function downloadAndDecrypt(params: {
   const { encryptQueryParam, aesKey, cdnBaseUrl } = params;
   const url = buildCdnDownloadUrl(encryptQueryParam, cdnBaseUrl);
 
-  const resp = await fetch(url);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
+  let resp: Response;
+  try {
+    resp = await fetch(url, { signal: controller.signal });
+  } finally {
+    clearTimeout(timeout);
+  }
   if (!resp.ok) {
     throw new Error(`CDN download failed: HTTP ${resp.status}`);
   }
@@ -126,11 +132,19 @@ export async function uploadFile(params: {
 
   // Upload ciphertext to CDN
   const uploadUrl = buildCdnUploadUrl(cdnBaseUrl, uploadResp.upload_param, filekey);
-  const uploadResult = await fetch(uploadUrl, {
-    method: "POST",
-    headers: { "Content-Type": "application/octet-stream" },
-    body: new Uint8Array(ciphertext),
-  });
+  const uploadController = new AbortController();
+  const uploadTimeout = setTimeout(() => uploadController.abort(), 60000);
+  let uploadResult: Response;
+  try {
+    uploadResult = await fetch(uploadUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: new Uint8Array(ciphertext),
+      signal: uploadController.signal,
+    });
+  } finally {
+    clearTimeout(uploadTimeout);
+  }
 
   if (!uploadResult.ok) {
     throw new Error(`CDN upload failed: HTTP ${uploadResult.status}`);
@@ -159,19 +173,3 @@ export function guessMediaType(filePath: string): number {
   return UploadMediaType.FILE;
 }
 
-/** Download a remote URL to a local temp file */
-export async function downloadRemoteToTemp(url: string, destDir?: string): Promise<string> {
-  const dir = destDir || join(tmpdir(), "weixin-downloads");
-  if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
-
-  const resp = await fetch(url);
-  if (!resp.ok) throw new Error(`Download failed: HTTP ${resp.status}`);
-
-  const buf = Buffer.from(await resp.arrayBuffer());
-  // Try to extract filename from URL
-  const urlPath = new URL(url).pathname;
-  const name = basename(urlPath) || `file_${Date.now()}`;
-  const dest = join(dir, name);
-  writeFileSync(dest, buf);
-  return dest;
-}
